@@ -1,58 +1,99 @@
-"""Fix Human Sleep: Funniest Patch Note — one-line entry for make.fun.
+"""Patch note entry: the funniest fix for human sleep.
 
-The program assembles the patch note from named fragments, guards it
-against the competition gate (1-160 chars, single line, no control
-characters), and writes it to $MAKEFUN_OUTPUT_DIR/entry.txt only.
+The note is built from labelled sections in a fixed order, checked
+against the entry gate, and delivered to the output directory the
+grader provides. Nothing is written anywhere else.
 """
 
 import os
 
-ENTRY_PARTS = (
-    "Patch 2.4.1: fixed human sleep — humans now fall asleep in 8 minutes ",
-    "instead of 47, dream buffer increased, and the 3 a.m. fridge raid ",
-    "has been nerfed.",
-)
+# Labelled sections of the patch note, in delivery order.
+SECTIONS = {
+    "header": "Patch 2.4.1: ",
+    "subject": "fixed human sleep — ",
+    "sleep": "humans now fall asleep in 8 minutes instead of 47, ",
+    "buffer": "dream buffer increased, ",
+    "raid": "and the 3 a.m. fridge raid has been nerfed.",
+}
+ORDER = ("header", "subject", "sleep", "buffer", "raid")
 
-MIN_LEN = 1
-MAX_LEN = 160
-
-
-def build_line():
-    """Assemble the patch note from its named parts."""
-    return "".join(ENTRY_PARTS)
-
-
-def guard_line(line):
-    """Check the line against the gate before publishing."""
-    if not (MIN_LEN <= len(line) <= MAX_LEN):
-        raise ValueError(f"line is {len(line)} chars, gate is {MIN_LEN}-{MAX_LEN}")
-    if line != line.strip() or "\n" in line or "\r" in line:
-        raise ValueError("line must be a single line with no edge whitespace")
-    if any(ord(ch) < 32 for ch in line):
-        raise ValueError("line must not contain control characters")
-    if any(ch in line for ch in ("\u200b", "\ufeff", "\u00ad")):
-        raise ValueError("line must not contain invisible characters")
-    return line
+# The competition gate for the entry file.
+GATE = {"min_chars": 1, "max_chars": 160}
+FORBIDDEN = ("\u200b", "\ufeff", "\u00ad")
 
 
-def publish(line):
-    """Write the line to the grader's output directory only."""
+def section_text(name):
+    """Return one labelled section of the note."""
+    if name not in SECTIONS:
+        raise KeyError(f"unknown patch-note section: {name!r}")
+    return SECTIONS[name]
+
+
+def assemble_note():
+    """Join the labelled sections in delivery order into the note."""
+    pieces = [section_text(name) for name in ORDER]
+    note = "".join(pieces)
+    if not note:
+        raise ValueError("patch note assembled empty")
+    return note
+
+
+def _check_length(note, problems):
+    if not GATE["min_chars"] <= len(note) <= GATE["max_chars"]:
+        problems.append(
+            f"length {len(note)} outside gate "
+            f"{GATE['min_chars']}-{GATE['max_chars']}"
+        )
+
+
+def _check_single_line(note, problems):
+    if "\n" in note or "\r" in note:
+        problems.append("note spans more than one line")
+    if note != note.strip():
+        problems.append("note has leading or trailing whitespace")
+
+
+def _check_visible(note, problems):
+    if any(ord(ch) < 32 for ch in note):
+        problems.append("note contains a control character")
+    hidden = [ch for ch in note if ch in FORBIDDEN]
+    if hidden:
+        problems.append(f"note contains invisible characters: {hidden!r}")
+
+
+def validate_note(note):
+    """Check the note against the gate; raise listing every problem."""
+    problems = []
+    for check in (_check_length, _check_single_line, _check_visible):
+        check(note, problems)
+    if problems:
+        raise ValueError("entry gate failed: " + "; ".join(problems))
+    return note
+
+
+def deliver(note):
+    """Write the note to the grader's output directory only.
+
+    The file is written as UTF-8 bytes and read back as bytes, so the
+    delivered entry is verified byte for byte, not just as text.
+    """
     out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, "entry.txt")
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(line)
-    with open(path, "rb") as f:
-        written = f.read().decode("utf-8")
-    if written != line:
-        raise ValueError("read-back mismatch: entry.txt differs from the line")
+    expected = note.encode("utf-8")
+    with open(path, "wb") as handle:
+        handle.write(expected)
+    with open(path, "rb") as handle:
+        delivered = handle.read()
+    if delivered != expected:
+        raise ValueError("read-back mismatch: entry.txt bytes differ")
     return path
 
 
-def main():
-    line = guard_line(build_line())
-    publish(line)
+def run():
+    note = validate_note(assemble_note())
+    deliver(note)
 
 
 if __name__ == "__main__":
-    main()
+    run()
